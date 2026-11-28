@@ -12,6 +12,8 @@ venv/
 .DS_Store
 confluence-export/
 markdown-export/
+markdown-native/
+markdown-word/
 exports/
 
 # Personal exclusion terms (may reveal internal project/page names); the
