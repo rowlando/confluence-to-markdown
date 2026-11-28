@@ -39,12 +39,8 @@ plain Markdown files and lets you decide what to do with them.
 ## Quickstart
 
 ```bash
-# 1. Install (requires Python 3.11+)
-git clone <this-repo-url>
-cd confluence-to-markdown
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e .
+# 1. Install (no clone needed; uv fetches a suitable Python for you)
+uv tool install git+https://github.com/rowlando/confluence-to-markdown@v0.2.0
 
 # 2. Set your Confluence credentials for this shell session
 export CONFLUENCE_EMAIL="you@example.com"
@@ -58,7 +54,29 @@ confluence-to-markdown "https://your-site.atlassian.net/wiki/spaces/KEY/pages/12
 
 The Markdown lands in `./markdown-export` (change it with `-o DIR`). Running
 the command again skips files that already exist; pass `--overwrite` to
-refresh them. `python -m confluence_to_markdown` works too.
+refresh them.
+
+### Installing
+
+The install step uses [uv](https://docs.astral.sh/uv/getting-started/installation/)
+(`curl -LsSf https://astral.sh/uv/install.sh | sh`, or `brew install uv`). It
+installs the tool into its own isolated environment and puts
+`confluence-to-markdown` on your `PATH`. Replace `@v0.2.0` with the
+[release tag](https://github.com/rowlando/confluence-to-markdown/tags) you want,
+or leave it off to get the latest `main`.
+
+```bash
+# Alternative: pipx (requires Python 3.11+)
+pipx install git+https://github.com/rowlando/confluence-to-markdown@v0.2.0
+
+# One-off run without installing anything
+uvx --from git+https://github.com/rowlando/confluence-to-markdown@v0.2.0 \
+  confluence-to-markdown "https://your-site.atlassian.net/wiki/spaces/KEY/pages/12345/Title"
+
+# Upgrade to a newer tag, or uninstall
+uv tool install --force git+https://github.com/rowlando/confluence-to-markdown@vX.Y.Z
+uv tool uninstall confluence-to-markdown
+```
 
 Create an API token at
 <https://id.atlassian.com/manage-profile/security/api-tokens>. Credentials are
@@ -235,8 +253,15 @@ and the tool prints a warning.
 
 ## Development
 
+To work on the tool itself, clone the repo and install it in editable mode
+(requires Python 3.11+):
+
 ```bash
-pip install -e ".[dev]"   # adds pytest and ruff
+git clone https://github.com/rowlando/confluence-to-markdown.git
+cd confluence-to-markdown
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"   # adds pytest and ruff; `python -m confluence_to_markdown` also works
 pytest
 ruff check .
 ruff format .

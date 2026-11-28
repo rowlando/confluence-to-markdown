@@ -27,3 +27,13 @@ jobs:
 
       - name: Test (pytest)
         run: pytest
+
+      # Editable installs read from the source tree, so this catches packaging
+      # problems (missing modules, broken entry point) the steps above can't.
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Smoke test (uv tool install)
+        run: |
+          uv tool install .
+          confluence-to-markdown --help
