@@ -23,6 +23,7 @@ from confluence_word_export.errors import (
 )
 from confluence_word_export.filters import build_decisions, load_ignore_terms
 from confluence_word_export.hierarchy import build_hierarchy
+from confluence_word_export.markdown_downloader import MarkdownDownloader
 from confluence_word_export.models import (
     OUTCOME_EXCLUDED,
     OUTCOME_UNSELECTED,
@@ -40,18 +41,20 @@ DEFAULT_OUTPUT = "./confluence-export"
 DEFAULT_IGNORE_FILE = ".confluence-word-export-ignore"
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(*, native: bool = False) -> argparse.ArgumentParser:
+    command = "confluence-markdown-export" if native else "confluence-word-export"
+    export_type = "native Markdown" if native else "Word"
     parser = argparse.ArgumentParser(
-        prog="confluence-word-export",
-        description="Download a Confluence page hierarchy as Word exports.",
+        prog=command,
+        description=f"Download a Confluence page hierarchy as {export_type} exports.",
         epilog=(
             "Authentication is read from the CONFLUENCE_EMAIL and "
             "CONFLUENCE_API_TOKEN environment variables.\n\n"
             "Examples:\n"
-            "  confluence-word-export URL --output ./exports\n"
-            "  confluence-word-export URL --include security --exclude draft\n"
-            "  confluence-word-export URL --list-only\n"
-            "  confluence-word-export URL --include-root"
+            f"  {command} URL --output ./exports\n"
+            f"  {command} URL --include security --exclude draft\n"
+            f"  {command} URL --list-only\n"
+            f"  {command} URL --include-root"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -60,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--output",
-        default=DEFAULT_OUTPUT,
+        default="./markdown-export" if native else DEFAULT_OUTPUT,
         help="Output directory (default: %(default)s).",
     )
     parser.add_argument(
@@ -112,6 +115,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--overwrite", action="store_true", help="Replace existing exported files."
     )
+    if native:
+        parser.add_argument(
+            "--clean-names",
+            action="store_true",
+            help="Turn Confluence '+'-encoded names into spaced names.",
+        )
     parser.add_argument(
         "--verbose",
         action="store_true",
@@ -180,9 +189,10 @@ class _Recorder:
             self._handle.close()
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
+def main(argv: list[str] | None = None, *, native: bool = False) -> int:
+    parser = build_parser(native=native)
     args = parser.parse_args(argv)
+    args.native = native
 
     try:
         return _run(args)
@@ -298,7 +308,13 @@ def _run_export(
     descendants = client.get_descendant_pages(root_page_id, root_type)
 
     output_dir = Path(args.output)
-    placed = build_hierarchy(root_page, descendants, output_dir)
+    placed = build_hierarchy(
+        root_page,
+        descendants,
+        output_dir,
+        clean_names=args.native and args.clean_names,
+        markdown_paths=args.native,
+    )
 
     # Decide which pages are download candidates.
     candidates: list[Page] = list(descendants)
@@ -326,10 +342,13 @@ def _run_export(
         )
         return EXIT_SUCCESS
 
+    exporter = (
+        MarkdownDownloader(site_url, auth, session=session)
+        if args.native
+        else Downloader(site_url, auth, session=session)
+    )
     return _download_all(
-        site_url,
-        auth,
-        session,
+        exporter,
         root_page,
         descendants,
         placed,
@@ -375,7 +394,9 @@ def _print_startup_summary(
     if recorder.fmt == "json":
         return
 
-    print("Confluence Word Export")
+    print(
+        "Confluence Markdown Export (beta)" if args.native else "Confluence Word Export"
+    )
     print(f"  Site:              {site_url}")
     print(f"  Root page:         {root_page.title}")
     print(f"  Root page ID:      {root_page.id}")
@@ -500,9 +521,7 @@ def _print_list(root_page, descendants, placed, decisions, include_root, recorde
 
 
 def _download_all(
-    site_url,
-    auth,
-    session,
+    exporter,
     root_page,
     descendants,
     placed,
@@ -510,8 +529,6 @@ def _download_all(
     args,
     recorder,
 ) -> int:
-    downloader = Downloader(site_url, auth, session=session)
-
     # Ensure the root directory always exists (PRD 12.1).
     placed[root_page.id].dir_path.mkdir(parents=True, exist_ok=True)
 
@@ -535,7 +552,7 @@ def _download_all(
             results.append(not_selected)
             continue
 
-        result = downloader.download(placed[page.id], overwrite=args.overwrite)
+        result = exporter.download(placed[page.id], overwrite=args.overwrite)
         _print_result(result, args.verbose, recorder)
         results.append(result)
 

@@ -2,14 +2,13 @@
 #
 # export-to-markdown.sh — end-to-end orchestrator.
 #
-# Chains the two composable tools in this repo:
-#   1. confluence-word-export  (download a Confluence hierarchy as Word .doc)
-#   2. word-to-markdown        (convert that tree to Markdown)
+# Selects the Word download/conversion pipeline or beta native Markdown export.
 #
 # Usage:
 #   scripts/export-to-markdown.sh ROOT_PAGE_URL [OPTIONS]
 #
 # Options:
+#   --export-format FORMAT  word (default) | native (beta)
 #   --docs DIR       Where to download the Word .doc files
 #                    (default: ./confluence-export)
 #   --markdown DIR   Where to write the Markdown tree
@@ -18,34 +17,45 @@
 #   --clean-names    Turn Confluence "+"-encoded names into spaced names
 #   --overwrite      Replace existing files in both steps
 #
-# Any additional arguments after `--` are passed through to
-# confluence-word-export, e.g.:
+# --docs and --backend are only valid with --export-format word.
+# Any additional arguments after `--` are passed to the selected exporter, e.g.:
 #   scripts/export-to-markdown.sh URL --clean-names -- --include security
 #
-# Authentication for the download step is read from CONFLUENCE_EMAIL and
-# CONFLUENCE_API_TOKEN, exactly as documented for confluence-word-export.
+# Authentication is read from CONFLUENCE_EMAIL and CONFLUENCE_API_TOKEN.
 
 set -euo pipefail
 
 DOCS_DIR="./confluence-export"
 MARKDOWN_DIR="./markdown-export"
 BACKEND="markitdown"
+EXPORT_FORMAT="word"
+DOCS_SET=""
+BACKEND_SET=""
 CLEAN_NAMES=""
 OVERWRITE=""
 ROOT_URL=""
 EXPORT_PASSTHROUGH=()
 
 usage() {
-  sed -n '3,25p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,/^set -euo pipefail/{ /^set -euo pipefail/d; s/^# \{0,1\}//; p; }' "$0"
   exit "${1:-0}"
 }
 
 # --- Parse arguments --------------------------------------------------------
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --docs)        DOCS_DIR="$2"; shift 2 ;;
-    --markdown)    MARKDOWN_DIR="$2"; shift 2 ;;
-    --backend)     BACKEND="$2"; shift 2 ;;
+    --export-format|--docs|--markdown|--backend)
+      if [[ $# -lt 2 || "$2" == --* ]]; then
+        echo "error: $1 requires a value" >&2
+        exit 2
+      fi
+      case "$1" in
+        --export-format) EXPORT_FORMAT="$2" ;;
+        --docs) DOCS_DIR="$2"; DOCS_SET=1 ;;
+        --markdown) MARKDOWN_DIR="$2" ;;
+        --backend) BACKEND="$2"; BACKEND_SET=1 ;;
+      esac
+      shift 2 ;;
     --clean-names) CLEAN_NAMES="--clean-names"; shift ;;
     --overwrite)   OVERWRITE="--overwrite"; shift ;;
     -h|--help)     usage 0 ;;
@@ -64,6 +74,26 @@ done
 if [[ -z "$ROOT_URL" ]]; then
   echo "error: ROOT_PAGE_URL is required" >&2
   usage 2
+fi
+
+if [[ "$EXPORT_FORMAT" != "word" && "$EXPORT_FORMAT" != "native" ]]; then
+  echo "error: --export-format must be word or native" >&2
+  exit 2
+fi
+
+if [[ "$EXPORT_FORMAT" == "native" ]]; then
+  if [[ -n "$DOCS_SET" || -n "$BACKEND_SET" ]]; then
+    echo "error: --docs and --backend are only valid with --export-format word" >&2
+    exit 2
+  fi
+  echo ">> Downloading native Markdown exports from Confluence (beta)..."
+  confluence-markdown-export "$ROOT_URL" \
+    --output "$MARKDOWN_DIR" \
+    ${CLEAN_NAMES:+$CLEAN_NAMES} \
+    ${OVERWRITE:+$OVERWRITE} \
+    ${EXPORT_PASSTHROUGH[@]+"${EXPORT_PASSTHROUGH[@]}"}
+  echo ">> Done. Native Markdown export completed."
+  exit 0
 fi
 
 # --- Step 1: download -------------------------------------------------------

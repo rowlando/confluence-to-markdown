@@ -1,8 +1,8 @@
-# Confluence Word Export &rarr; Markdown
+# Confluence to Markdown
 
 [![CI](https://github.com/rowlando/confluence-to-markdown/actions/workflows/ci.yml/badge.svg)](https://github.com/rowlando/confluence-to-markdown/actions/workflows/ci.yml)
 
-Two small, composable command-line tools (plus a shell script that chains them):
+Three small, composable command-line tools (plus an orchestrator):
 
 1. **`confluence-word-export`** — downloads a Confluence page hierarchy as Word
    exports. Given the URL of a root page or folder, it discovers descendant pages via the
@@ -11,8 +11,12 @@ Two small, composable command-line tools (plus a shell script that chains them):
 2. **`word-to-markdown`** — converts that directory of Word exports into a
    mirrored tree of Markdown, which is much friendlier for agentic tools like
    GitHub Copilot and Claude Code.
+3. **`confluence-markdown-export`** (beta) — downloads Confluence's native
+   Markdown representation directly, using the same hierarchy and filters.
 
-The `scripts/export-to-markdown.sh` orchestrator runs both steps end-to-end.
+The `scripts/export-to-markdown.sh` orchestrator selects either the existing
+Word pipeline (the default) or the native Markdown exporter. See
+[architecture.md](architecture.md) for the modular design and data flow.
 
 ## Why this exists
 
@@ -72,12 +76,13 @@ running each tool independently.
 pip install -e .
 ```
 
-This exposes the `confluence-word-export` and `word-to-markdown` commands. You
-can also run them as modules:
+This exposes the `confluence-word-export`, `word-to-markdown`, and
+`confluence-markdown-export` commands. You can also run them as modules:
 
 ```bash
 python -m confluence_word_export --help
 python -m word_to_markdown --help
+python -m confluence_word_export.markdown_cli --help
 ```
 
 ## Authentication
@@ -245,7 +250,8 @@ markdown-export/
 
 ## End-to-end orchestrator
 
-`scripts/export-to-markdown.sh` chains both tools: download, then convert.
+`scripts/export-to-markdown.sh` defaults to downloading Word exports and then
+converting them to Markdown.
 
 ```bash
 export CONFLUENCE_EMAIL="you@example.com"
@@ -258,12 +264,53 @@ scripts/export-to-markdown.sh \
   --clean-names
 ```
 
-Arguments after `--` are passed through to `confluence-word-export`, e.g.
-`scripts/export-to-markdown.sh URL --clean-names -- --include security`.
+To compare the two approaches, run them separately into different output
+directories:
+
+```bash
+scripts/export-to-markdown.sh URL --markdown ./markdown-word \
+  --clean-names -- --include-root
+scripts/export-to-markdown.sh URL --export-format native \
+  --markdown ./markdown-native --clean-names -- --include-root
+```
+
+The native mode is **beta**. It requests
+`/wiki/api/v2/pages/{id}?body-format=markdown` with the same API-token
+credentials and prepends an escaped page-title heading, as Confluence's UI
+does. Availability and token access may vary by tenant. Unsupported or
+malformed responses are reported as failures; there is no automatic Word
+fallback. Based on observed Confluence behavior, native export can omit
+embedded images entirely. The beta does not recover them or rewrite image
+links; use the Word pipeline when locally preserved images are needed.
+
+Both modes support `--markdown`, `--clean-names`, and `--overwrite`.
+`--docs` and `--backend` apply only to Word mode and are rejected in native
+mode. Arguments after `--` pass through to the selected exporter, e.g.
+`scripts/export-to-markdown.sh URL --export-format native -- --include security`.
+Native filenames come from page titles; Word output filenames may instead come
+from the Word export's server-provided filenames, so names can still differ
+even with `--clean-names`.
+
+In one manual three-run test of a 66-page hierarchy, native export had a median
+end-to-end time of 5.98 seconds versus 12.58 seconds for Word download and
+conversion. This is a small, environment-specific sample, not a performance
+guarantee: the Word output also retained 27 images that native export omitted.
+
+The native exporter can also be used independently:
+
+```bash
+confluence-markdown-export URL --output ./markdown-native --include-root
+confluence-markdown-export URL --list-only --format json
+```
+
+It accepts the same selection, filtering, authentication, TLS, output,
+reporting, and manifest options as `confluence-word-export`, plus
+`--clean-names`. It skips existing files unless `--overwrite` is supplied.
+Folders remain hierarchy-only nodes; blog posts are not exported.
 
 ## Scripting / composability
 
-Both CLIs support `--format json`, writing one JSON object per line (JSON
+All three CLIs support `--format json`, writing one JSON object per line (JSON
 Lines / NDJSON) to stdout instead of prose — the human-readable notices you'd
 normally see move out of the way so stdout is safe to pipe into `jq`, `xargs`,
 or a future third tool. Each line has a `"type"` field (`run_started`, `page`,
@@ -325,10 +372,10 @@ ruff format .           # auto-format
 
 ```text
 src/
-  confluence_word_export/   # Confluence -> Word downloader package
+  confluence_word_export/   # shared discovery, Word and native Markdown exporters
   word_to_markdown/         # Word -> Markdown converter package
 scripts/
-  export-to-markdown.sh     # end-to-end orchestrator chaining both CLIs
+  export-to-markdown.sh     # Word pipeline or native Markdown orchestrator
 tests/
   confluence_word_export/   # tests for the downloader
   word_to_markdown/         # tests for the converter (+ shared fixtures)

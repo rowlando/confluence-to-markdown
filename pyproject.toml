@@ -24,6 +24,7 @@ dev = ["pytest>=7.0", "ruff>=0.6"]
 
 [project.scripts]
 confluence-word-export = "confluence_word_export.cli:main"
+confluence-markdown-export = "confluence_word_export.markdown_cli:main"
 word-to-markdown = "word_to_markdown.cli:main"
 
 [tool.setuptools.packages.find]

@@ -35,6 +35,9 @@ def build_hierarchy(
     root_page: Page,
     descendants: list[Page],
     output_directory: Path,
+    *,
+    clean_names: bool = False,
+    markdown_paths: bool = False,
 ) -> dict[str, PlacedPage]:
     """Return a mapping of page ID to :class:`PlacedPage`.
 
@@ -61,7 +64,9 @@ def build_hierarchy(
 
     placed: dict[str, PlacedPage] = {}
 
-    root_base = _segment_names([root_page])[root_page.id]
+    root_base = _segment_names(
+        [root_page], clean_names=clean_names, markdown_paths=markdown_paths
+    )[root_page.id]
     placed[root_page.id] = PlacedPage(
         page=root_page,
         base_name=root_base,
@@ -79,7 +84,9 @@ def build_hierarchy(
         if not kids:
             continue
 
-        segments = _segment_names(kids)
+        segments = _segment_names(
+            kids, clean_names=clean_names, markdown_paths=markdown_paths
+        )
         for child in kids:
             base = segments[child.id]
             placed[child.id] = PlacedPage(
@@ -94,7 +101,9 @@ def build_hierarchy(
     return placed
 
 
-def _segment_names(siblings: list[Page]) -> dict[str, str]:
+def _segment_names(
+    siblings: list[Page], *, clean_names: bool = False, markdown_paths: bool = False
+) -> dict[str, str]:
     """Return collision-resolved sanitised names for a set of sibling pages.
 
     Deterministic: siblings are ordered by ``(child_position, id)``; the first
@@ -110,16 +119,25 @@ def _segment_names(siblings: list[Page]) -> dict[str, str]:
     )
 
     used: set[str] = set()
+    used_files: set[str] = set()
     result: dict[str, str] = {}
     for page in ordered:
-        base = sanitise_name(page.title)
+        title = page.title.replace("+", " ") if clean_names else page.title
+        base = sanitise_name(title)
         candidate = base
-        if candidate.lower() in used:
-            candidate = add_collision_suffix(base, page.id)
-        # Extremely defensive: if even the suffixed name collides, keep suffixing.
-        while candidate.lower() in used:
+        while (
+            candidate.lower() in used
+            or candidate.lower() in used_files
+            or (
+                markdown_paths
+                and not page.is_folder
+                and f"{candidate}.md".lower() in used
+            )
+        ):
             candidate = add_collision_suffix(candidate, page.id)
         used.add(candidate.lower())
+        if markdown_paths and not page.is_folder:
+            used_files.add(f"{candidate}.md".lower())
         result[page.id] = candidate
     return result
 
