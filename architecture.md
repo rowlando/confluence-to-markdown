@@ -1,87 +1,85 @@
 # Architecture
 
-`confluence-to-markdown` is one Python package (`src/confluence_to_markdown/`)
-organised in layers. The CLI parses options and picks an **engine**. A shared
-core discovers, filters and places pages, then hands each one to that engine.
-Engines are the only part that knows about an export format. Adding a format
-means adding an engine; the CLI and the hierarchy code do not change.
+`confluence-to-markdown` turns a Confluence page or folder and everything
+beneath it into a local tree of Markdown files. This document explains how a
+run works and why it is built this way. It is for anyone changing the code.
 
-## Modules and dependencies
+## A run is a pipeline
 
-This layered flowchart shows each module and its dependencies. Arrows point
-from a caller to what it uses. Dependencies only point down the layers, so the
-core and engines know nothing about the CLI.
+Every run moves through the same stages. Only one stage, exporting each page,
+depends on the output format, and that stage is handled by an **engine**.
 
 ```mermaid
-flowchart TB
-    User(["User / scripts"])
+flowchart LR
+    URL(["Page or folder URL"])
+    Resolve["1. Resolve<br/>parse URL,<br/>auth + TLS session"]
+    Discover["2. Discover<br/>root and all<br/>descendants (v2 API)"]
+    Select["3. Select<br/>include / exclude /<br/>ignore-file terms"]
+    Place["4. Place<br/>relative, collision-free<br/>path for every page"]
+    Engine{{"5. Export each page<br/>with an engine"}}
+    Report["6. Report<br/>text · JSON Lines ·<br/>manifest · exit code"]
+    Tree[("Markdown tree")]
 
-    subgraph CLI["cli/ — command-line interface"]
-        Dispatch["__init__.py<br/>dispatch; URL → export"]
-        Export["export.py<br/>default command"]
-        List["listing.py<br/>list"]
-        Fetch["fetch.py<br/>fetch --as ENGINE"]
-        ConvertCmd["convert.py<br/>convert DOCS_DIR"]
-        Options["options.py<br/>shared flags, auth, TLS,<br/>selection header"]
-    end
-
-    subgraph Core["Shared core (format-agnostic)"]
-        Selection["selection/<br/>plan · filters · hierarchy · filenames"]
-        Exporting["exporting.py<br/>per-page loop and summary"]
-        Reporting["reporting.py<br/>text / JSON Lines / manifest"]
-        Models["models.py · errors.py"]
-    end
-
-    subgraph Engines["engines/ — one page → one file"]
-        Registry["base.py<br/>PageExporter protocol + registry"]
-        MarkdownEng["markdown.py<br/>native Markdown"]
-        WordEng["word.py<br/>Word export (.doc)"]
-        WordMd["word_markdown.py<br/>Word → Markdown"]
-    end
-
-    subgraph Convert["convert/ — offline, no Confluence"]
-        Document["document.py · walk.py"]
-        MHTML["mhtml.py · assets.py<br/>unpack, extract images"]
-        Backends["backends.py<br/>markitdown | pandoc"]
-    end
-
-    subgraph Confluence["confluence/ — HTTP"]
-        Client["client.py · urls.py · auth.py"]
-    end
-
-    User --> Dispatch
-    Dispatch --> Export & List & Fetch & ConvertCmd
-    Export & List & Fetch --> Options
-    Options --> Selection
-    Options --> Client
-    Export & Fetch --> Exporting
-    Export -- "default" --> MarkdownEng
-    Export -- "--with-images" --> WordMd
-    Fetch -- "--as NAME" --> Registry
-    Registry --> MarkdownEng & WordEng
-    WordMd --> WordEng
-    WordMd --> Document
-    ConvertCmd --> Document
-    Document --> MHTML --> Backends
-    Selection --> Client
-    Exporting --> Reporting
-    List --> Reporting
-    ConvertCmd --> Reporting
-
-    API[("Confluence Cloud<br/>v2 API · /wiki/exportword")]
-    Client --> API
-    MarkdownEng & WordEng --> API
+    URL --> Resolve --> Discover --> Select --> Place --> Engine --> Report
+    Engine --> Tree
 ```
 
-`models.py` and `errors.py` are used by every layer; their arrows are left out
-for clarity.
+The subcommands run different parts of this pipeline:
+
+| Command | Stages | Notes |
+| --- | --- | --- |
+| `export URL` (or just `URL`) | 1 → 6 | Uses the `markdown` engine, or the Word → Markdown engine with `--with-images`. |
+| `list URL` | 1 → 4, then 6 | Prints each page's planned path. Nothing is downloaded. |
+| `fetch URL --as ENGINE` | 1 → 6 | Writes the engine's raw format and does no post-processing. |
+| `fetch -` | 5 → 6 | Reads the output of stage 4 from `list --format json` on stdin. |
+| `convert DOCS_DIR` | Offline | Runs only the Word → Markdown converter used inside the `--with-images` engine. |
+
+## Key design decisions
+
+**1. The core does not know about formats; engines are pluggable.**
+Discovery, selection, placement, the per-page loop and reporting are written
+once, without reference to any format. Supporting a new format means adding
+one engine. Before this refactor, downloading was tangled up with walking the
+hierarchy, so a second format meant a second copy of the tool.
+
+**2. Native Markdown is the default; Word is the route to images.**
+Confluence's native Markdown (`/wiki/api/v2/pages/{id}?body-format=markdown`)
+is about twice as fast but leaves out images. The Word export
+(`/wiki/exportword?pageId=`) carries the images. It is not a real Word file:
+it is an MHTML container holding HTML plus the images, which `convert/` unpacks
+locally. Neither endpoint is guaranteed by an official API, so engines treat
+any unexpected response as a failure for that page.
+
+**3. Paths are planned before anything is downloaded, and they are relative.**
+Placement depends only on page IDs, parent IDs and titles, never on what a
+server returns. This has three consequences:
+
+- every engine writes the same paths and differs only in file extension;
+- `list` can show the exact output tree, and `fetch -` can reuse it;
+- "skip if it already exists" is checked before any network request.
+
+**4. `--with-images` is a composite engine, not a second pipeline.**
+`WordToMarkdownEngine` downloads the Word export into a temporary folder (or
+`--keep-docs DIR`), converts it, and returns an ordinary result. To the core it
+looks like any other engine, so filtering, reporting and skipping behave the
+same.
+
+**5. A simple default; composable pieces underneath.**
+Most users only need `confluence-to-markdown URL`. Power users get the stages
+as subcommands that communicate through JSON Lines. Each line is an object with
+a `type` field, and the field names are a public contract. The CLI layer is
+thin: it parses arguments and wires the stages together.
 
 ## The engine contract
 
-Every engine implements a single method. `WordToMarkdownEngine` is a
-*composite*: it uses `WordEngine` to download the Word file, then the offline
-`convert` package to turn it into Markdown with images. For that reason
-`export --with-images` produces the same `.md` paths as the default engine.
+```python
+class PageExporter(Protocol):
+    def download(self, placed: PlacedPage, root: Path, *, overwrite: bool) -> DownloadResult: ...
+```
+
+An engine writes one page to `placed.target(root, ".ext")` and returns a
+`DownloadResult` with a status of `DOWNLOADED`, `SKIPPED` or `FAILED`. An
+engine never discovers, filters or reports pages.
 
 ```mermaid
 classDiagram
@@ -89,51 +87,70 @@ classDiagram
         <<protocol>>
         download(placed, root, overwrite) DownloadResult
     }
-    class MarkdownEngine {
-        GET /wiki/api/v2/pages/id?body-format=markdown
-    }
-    class WordEngine {
-        GET /wiki/exportword?pageId=id
-    }
-    class WordToMarkdownEngine {
-        docs_root
-        backend
-    }
-    PageExporter <|.. MarkdownEngine
-    PageExporter <|.. WordEngine
-    PageExporter <|.. WordToMarkdownEngine
+    PageExporter <|.. MarkdownEngine : registered as markdown
+    PageExporter <|.. WordEngine : registered as word
+    PageExporter <|.. WordToMarkdownEngine : used by --with-images
     WordToMarkdownEngine o-- WordEngine : downloads with
-    WordToMarkdownEngine ..> convert_file : converts with
+    WordToMarkdownEngine ..> convert : converts with
 ```
 
-Registered engines (`markdown`, `word`) are the formats that `fetch --as` can
-write. To add one:
+To add an engine:
 
-1. Write a class with
-   `download(placed, root, *, overwrite) -> DownloadResult` that writes to
-   `placed.target(root, ".ext")`.
+1. Write a class that implements `download`.
 2. Call `register_engine("name", factory)` in `engines/__init__.py`. The factory
    receives `(site_url, session)`.
+3. `fetch --as name` now works; no other code changes.
 
-## Responsibilities and boundaries
+To add an HTML-to-Markdown backend, subclass `Backend` in `convert/backends.py`
+and add it to `get_backend`.
 
-- **`cli/`**: handles arguments, help and exit codes only. `options.py` holds
-  the flags that commands share (selection, reporting, TLS) and builds the
-  authenticated session and the `Selection`.
-- **`selection/`**:
-  - `plan.select()` discovers the root's descendants.
-  - `filters` applies include, exclude and ignore-file terms. Excluding a page
-    prunes its subtree; an unselected page keeps its descendants.
-  - `hierarchy` assigns each page a relative, collision-free path.
-  - All paths are relative, so `list` can print them and `fetch -` can reuse
-    them.
-- **`exporting.py`**: runs the per-page loop shared by `export` and `fetch`,
-  and turns the results into a summary and an exit code.
-- **`engines/`**: fetches and writes a single page. An engine never discovers
-  or filters pages.
-- **`convert/`**: does not depend on Confluence. It unpacks Confluence's MHTML
-  "Word" files, extracts embedded images to `<name>.assets/`, and converts the
-  HTML to Markdown through a swappable backend.
-- **`confluence/`**: provides the HTTP client, URL parsing and credentials.
-  Authentication failures stop the run; other per-page failures are reported
-  and the run continues.
+## Failures and safety
+
+| Situation | Behaviour |
+| --- | --- |
+| Bad arguments or configuration | Stop before any network call. Exit code 2. |
+| Missing credentials, HTTP 401 or 403 | Stop the whole run, because every later page would fail the same way. Exit code 3. |
+| Root page or folder not found | Stop the run. Exit code 4. |
+| One page fails (HTTP error, bad body, conversion error) | Report it as `FAILED` and carry on. Exit code 1 at the end. |
+| Output file already exists | `SKIPPED` without a network request, unless `--overwrite` is given. |
+
+Safety guarantees:
+
+- Files are written to a temporary file and then renamed into place, so an
+  interrupted run never leaves a half-written page. If the write fails, an
+  existing file survives `--overwrite`.
+- Paths read by `fetch -` are untrusted input: absolute paths and `..` are
+  rejected.
+- Credentials come only from environment variables, are sent as HTTP Basic
+  auth, and are never logged or written to disk.
+- TLS verification is on by default and uses the OS trust store, which works
+  behind corporate proxies.
+
+## Module map
+
+```text
+src/confluence_to_markdown/
+├── cli/          argument parsing, subcommands, shared options (thin)
+├── exporting.py  per-page loop and summary, shared by export and fetch
+├── reporting.py  text / JSON Lines / manifest output
+├── engines/      PageExporter protocol, registry, markdown, word, word_markdown
+├── selection/    discover → filter → place (plan, filters, hierarchy, filenames)
+├── convert/      offline Word(MHTML)/HTML → Markdown, image extraction, backends
+├── confluence/   HTTP client, URL parsing, credentials
+└── models.py, errors.py   shared data types and exit-code errors
+```
+
+Dependency rule: modules may depend on modules lower in this list, never
+higher. `cli/` sits at the top and depends on everything. `exporting.py` uses
+only the `PageExporter` protocol, not any concrete engine. `convert/` does not
+depend on Confluence at all. `models.py` and `errors.py` are shared by every
+module.
+
+## Known limits
+
+- Native Markdown has no images. Use `--with-images`, which is about twice as
+  slow.
+- Confluence attachments, blog posts and whiteboards are not exported. Folders
+  become directories only.
+- Both export endpoints are what Confluence's own UI uses rather than a
+  documented API, so their behaviour may change without notice.
