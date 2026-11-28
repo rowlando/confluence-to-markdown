@@ -16,8 +16,11 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
       - name: Install package (dev extras)
-        run: pip install -e ".[dev]"
+        run: uv pip install --system -e ".[dev]"
 
       - name: Lint (ruff check)
         run: ruff check .
@@ -30,9 +33,6 @@ jobs:
 
       # Editable installs read from the source tree, so this catches packaging
       # problems (missing modules, broken entry point) the steps above can't.
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v6
-
       - name: Smoke test (uv tool install)
         run: |
           uv tool install .
