@@ -74,7 +74,9 @@ thin: it parses arguments and wires the stages together.
 
 ```python
 class PageExporter(Protocol):
-    def download(self, placed: PlacedPage, root: Path, *, overwrite: bool) -> DownloadResult: ...
+    def download(
+        self, placed: PlacedPage, root: Path, *, overwrite: bool
+    ) -> DownloadResult: ...
 ```
 
 An engine writes one page to `placed.target(root, ".ext")` and returns a
