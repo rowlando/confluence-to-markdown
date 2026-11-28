@@ -1,1 +1,1 @@
-"""Test package for confluence_word_export."""
+"""Tests for confluence_to_markdown."""

@@ -3,13 +3,13 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "confluence-word-export"
-version = "0.1.0"
-description = "Download Confluence page hierarchies as Word documents."
+name = "confluence-to-markdown"
+version = "0.2.0"
+description = "Download Confluence page hierarchies as a tree of Markdown files."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "Confluence Word Export contributors" }]
+authors = [{ name = "confluence-to-markdown contributors" }]
 dependencies = [
     "requests>=2.31",
     "truststore>=0.9; python_version >= '3.10'",
@@ -23,12 +23,11 @@ test = ["pytest>=7.0"]
 dev = ["pytest>=7.0", "ruff>=0.6"]
 
 [project.scripts]
-confluence-word-export = "confluence_word_export.cli:main"
-word-to-markdown = "word_to_markdown.cli:main"
+confluence-to-markdown = "confluence_to_markdown.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["confluence_word_export*", "word_to_markdown*"]
+include = ["confluence_to_markdown*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

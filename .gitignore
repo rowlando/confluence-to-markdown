@@ -12,11 +12,13 @@ venv/
 .DS_Store
 confluence-export/
 markdown-export/
+markdown-native/
+markdown-word/
 exports/
 
 # Personal exclusion terms (may reveal internal project/page names); the
 # .sample file is the one meant to be committed.
-.confluence-word-export-ignore
+.confluence-to-markdown-ignore
 
 # APM: download cache and installed skills (restored by `apm install`)
 apm_modules/

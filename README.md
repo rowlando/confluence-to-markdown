@@ -1,18 +1,16 @@
-# Confluence Word Export &rarr; Markdown
+# Confluence to Markdown
 
 [![CI](https://github.com/rowlando/confluence-to-markdown/actions/workflows/ci.yml/badge.svg)](https://github.com/rowlando/confluence-to-markdown/actions/workflows/ci.yml)
 
-Two small, composable command-line tools (plus a shell script that chains them):
+Download a Confluence page, or a whole folder or page hierarchy, as a local tree
+of Markdown files:
 
-1. **`confluence-word-export`** — downloads a Confluence page hierarchy as Word
-   exports. Given the URL of a root page or folder, it discovers descendant pages via the
-   Confluence REST API, filters them by title, and downloads each selected page's
-   published Word export, reproducing the Confluence hierarchy as local folders.
-2. **`word-to-markdown`** — converts that directory of Word exports into a
-   mirrored tree of Markdown, which is much friendlier for agentic tools like
-   GitHub Copilot and Claude Code.
+```bash
+confluence-to-markdown "https://your-site.atlassian.net/wiki/spaces/KEY/pages/12345/Title"
+```
 
-The `scripts/export-to-markdown.sh` orchestrator runs both steps end-to-end.
+That is the whole tool for most people. Images, filtering, and the power-user
+subcommands are covered below.
 
 ## Why this exists
 
@@ -41,302 +39,212 @@ plain Markdown files and lets you decide what to do with them.
 ## Quickstart
 
 ```bash
-# 1. Clone and set up a virtual environment
+# 1. Install (requires Python 3.11+)
 git clone <this-repo-url>
 cd confluence-to-markdown
 python3 -m venv .venv
 source .venv/bin/activate
-
-# 2. Install the tools (editable install; requires Python 3.11+)
 pip install -e .
 
-# 3. Set your Confluence credentials for this shell session
+# 2. Set your Confluence credentials for this shell session
 export CONFLUENCE_EMAIL="you@example.com"
 read -s CONFLUENCE_API_TOKEN   # paste an API token, then press Enter
 export CONFLUENCE_API_TOKEN
 echo
 
-# 4. Run the end-to-end orchestrator on a Confluence page URL
-scripts/export-to-markdown.sh \
-  "https://your-site.atlassian.net/wiki/spaces/KEY/pages/12345/Title"
+# 3. Export a page (or folder) and everything beneath it
+confluence-to-markdown "https://your-site.atlassian.net/wiki/spaces/KEY/pages/12345/Title"
 ```
 
-That downloads the page hierarchy as Word exports into
-`./confluence-export`, then converts them to Markdown in
-`./markdown-export`. See the sections below for filtering, options, and
-running each tool independently.
+The Markdown lands in `./markdown-export` (change it with `-o DIR`). Running
+the command again skips files that already exist; pass `--overwrite` to
+refresh them. `python -m confluence_to_markdown` works too.
 
-## Install
+Create an API token at
+<https://id.atlassian.com/manage-profile/security/api-tokens>. Credentials are
+sent as HTTP Basic auth and are never logged, printed, or written to disk.
+
+## Images: `--with-images`
+
+By default the tool uses **Confluence's native Markdown export**. It is fast,
+but Confluence leaves images out of it.
+
+If you need the images, add `--with-images`. The tool then downloads each page's
+Word export, which carries the images, and converts it to Markdown locally.
+Each image is written to a `<page>.assets/` folder next to its Markdown file:
 
 ```bash
-pip install -e .
+confluence-to-markdown URL --with-images
 ```
 
-This exposes the `confluence-word-export` and `word-to-markdown` commands. You
-can also run them as modules:
+| | Default (native) | `--with-images` (via Word) |
+| --- | --- | --- |
+| Speed | Faster | About 2x slower |
+| Images | Omitted | Saved locally and linked |
+| Markdown | Confluence's own rendering | Converted locally (markitdown or pandoc) |
 
-```bash
-python -m confluence_word_export --help
-python -m word_to_markdown --help
-```
+In one manual test on a 66-page folder, the median time was 5.98 s by default
+versus 12.58 s with `--with-images`, and only the latter kept the folder's
+27 images. The Markdown text differed only in minor formatting. This is a small
+test in one environment, not a guarantee.
 
-## Authentication
-
-Credentials are read from environment variables and used as HTTP Basic auth.
-They are never logged, printed, or written to disk.
-
-```bash
-export CONFLUENCE_EMAIL="you@example.com"
-read -s CONFLUENCE_API_TOKEN
-export CONFLUENCE_API_TOKEN
-echo
-```
-
-Create an API token at <https://id.atlassian.com/manage-profile/security/api-tokens>.
-
-## Usage
-
-```text
-confluence-word-export ROOT_PAGE_URL [OPTIONS]
-```
-
-Basic run (the root page itself is not downloaded unless you pass `--include-root`):
-
-```bash
-confluence-word-export \
-  "https://your-site.atlassian.net/wiki/spaces/KEY/pages/12345/Title" \
-  --output ./exports
-```
-
-Filtered run:
-
-```bash
-confluence-word-export URL \
-  --include security --include architecture \
-  --exclude draft --exclude archive \
-  --output ./exports
-```
-
-Preview without downloading:
-
-```bash
-confluence-word-export URL --list-only
-```
-
-### Options
+Options that only apply with `--with-images`:
 
 | Option | Description |
 | --- | --- |
-| `--output PATH` | Output directory (default `./confluence-export`). |
-| `--include TEXT` | Only download pages whose titles contain TEXT (repeatable, OR semantics). |
-| `--exclude TEXT` | Skip pages whose titles contain TEXT (repeatable). Also matches folder titles, pruning everything beneath a matching folder. |
-| `--ignore-file PATH` | Extra exclusion terms file (default `./.confluence-word-export-ignore` if present). |
-| `--include-root` | Also download the supplied root page (no effect for a folder root, which has no Word export). |
-| `--list-only` | Show selected pages and intended paths without downloading. Confluence folders are listed as `Name/ [folderId: …]` (JSON `"type": "folder"`). |
-| `--format {text,json}` | Output format (default `text`). `json` writes one JSON object per line (JSON Lines) to stdout — see [Scripting / composability](#scripting--composability). |
-| `--manifest PATH` | Also write a JSON Lines record of every page processed to PATH, regardless of `--format`. |
-| `--overwrite` | Replace existing Word exports (default: skip). |
-| `--verbose` | Show extra detail, including excluded and unselected pages. |
-| `--ca-bundle PATH` | Trust an additional CA bundle (e.g. a corporate proxy CA). |
-| `--system-certs` / `--no-system-certs` | Use / skip the OS trust store (auto-enabled when `truststore` is installed). |
-| `--insecure` | Disable TLS certificate verification (not recommended). |
-| `--version` | Show the version. |
-| `--help` | Show usage. |
+| `--keep-docs DIR` | Keep the downloaded Word files in `DIR` and reuse them on later runs. By default they go to a temporary directory that is deleted afterwards. |
+| `--backend {markitdown,pandoc}` | HTML-to-Markdown converter (default `markitdown`). `pandoc` keeps complex tables better but needs the `pandoc` binary installed. |
 
-## Filtering rules
+## Choosing pages
 
-- Matching is case-insensitive literal substring on page titles only.
-- Include terms use OR semantics; with no include terms, all pages are selected.
-- Exclude terms (from `--exclude` and the ignore file) always override includes.
-- A page matched by an exclude term is **excluded**, along with its **entire
-  subtree**: every descendant is excluded too and no directory is created for
-  it, so an ignored section (e.g. "Archived") is omitted in full.
-- A page that matches no include term is **unselected**, which does *not* prune
-  the subtree — an unselected parent may still have selected children, which
-  are downloaded and keep their correct location.
+```bash
+confluence-to-markdown URL --include security --include guardrail --exclude draft
+confluence-to-markdown list URL --exclude draft      # preview first; nothing is downloaded
+```
 
-## Ignore file
+| Option | Description |
+| --- | --- |
+| `--include TEXT` | Only export pages whose titles contain `TEXT`. Repeatable; a page matching any term is selected. |
+| `--exclude TEXT` | Skip pages whose titles contain `TEXT`, **and everything beneath them**. Repeatable. |
+| `--ignore-file PATH` | Extra exclude terms, one per line. |
+| `--include-root` | Also export the root page itself. It is left out by default; folders have no content. |
 
-By default the tool looks for `.confluence-word-export-ignore` in the current
-directory. Each non-empty line is a case-insensitive title-exclusion substring;
-lines beginning with `#` are comments. See
-[`.confluence-word-export-ignore.sample`](.confluence-word-export-ignore.sample).
+Rules:
+
+- Matching is a case-insensitive substring match on page titles only.
+- An exclude term always wins over an include term.
+- An **excluded** page takes its whole subtree with it, so an "Archive" section
+  is left out entirely.
+- An **unselected** page is one that matched no include term. Only that page is
+  skipped: its selected descendants are still exported, in their proper place.
+
+**Ignore file:** if `./.confluence-to-markdown-ignore` exists, each non-empty
+line is an exclude term and lines starting with `#` are comments. Use
+`--ignore-file PATH` to name a different file. See
+[`.confluence-to-markdown-ignore.sample`](.confluence-to-markdown-ignore.sample).
 
 ## Output layout
 
-A page that has children is represented as both a Word export and a directory:
-
-```text
-exports/
-└── Acme Docs/
-    ├── Getting started.doc
-    ├── Getting started/
-    │   ├── Installation.doc
-    │   └── Configuration.doc
-    └── Architecture overview.doc
-```
-
-Filenames come from the Confluence `Content-Disposition` header, so the correct
-extension (`.doc`, `.docx`, …) is preserved. Names are sanitised, and sibling
-collisions are disambiguated with the page ID.
-
-## Convert to Markdown
-
-The `word-to-markdown` command turns a directory of Word exports into a
-mirrored tree of Markdown.
-
-```bash
-word-to-markdown ./confluence-export --output ./markdown-export --clean-names
-```
-
-### How it works
-
-Confluence's "Export to Word" endpoint does **not** produce a binary Word file —
-each `.doc` is actually an **MHTML** (`multipart/related`) container holding a
-quoted-printable HTML part plus embedded images. So the converter:
-
-1. Detects and unpacks the MHTML container (pure Python, standard library).
-2. Extracts embedded images into a per-page `*.assets/` folder and rewrites
-   the image links so they keep working in the Markdown.
-3. Converts the cleaned HTML to Markdown via a swappable backend.
-
-Genuine `.docx`/binary `.doc` and plain `.html` files are handed straight to the
-backend, so the same command works on mixed inputs.
-
-### Backends
-
-| Backend | Notes |
-| --- | --- |
-| `markitdown` (default) | LLM-friendly Markdown, proper `![](…)` image links. Pure Python dependency. |
-| `pandoc` (`--backend pandoc`) | Higher-fidelity conversion that preserves complex tables. Requires the external `pandoc` binary. |
-
-Both render simple tables as GitHub-Flavored-Markdown pipe tables. For the very
-table-heavy documents (e.g. the "Traceability Matrix" pages), `--backend pandoc`
-preserves complex tables that markitdown may simplify.
-
-### Options
-
-| Option | Description |
-| --- | --- |
-| `--output PATH` | Output directory (default `./markdown-export`). |
-| `--backend NAME` | `markitdown` (default) or `pandoc`. |
-| `--overwrite` | Replace existing Markdown and embedded images (default: skip existing). |
-| `--clean-names` | Turn Confluence `+`-encoded names into ordinary spaced names. |
-| `--flatten` | Do not mirror subdirectories; write every `.md` in the output root. |
-| `--list-only` | Show what would be converted without writing anything. |
-| `--format {text,json}` | Output format (default `text`). `json` writes one JSON object per line (JSON Lines) to stdout — see [Scripting / composability](#scripting--composability). |
-| `--manifest PATH` | Also write a JSON Lines record of every file processed to PATH, regardless of `--format`. |
-| `--verbose` | Show extra detail, including skipped files. |
-| `--version` / `--help` | Show version / usage. |
-
-### Output layout
-
-The source directory tree is mirrored, with each `.doc` becoming a `.md` and any
-embedded images written alongside:
+The Markdown tree mirrors the Confluence hierarchy. A page with children
+becomes both a file and a folder of the same name:
 
 ```text
 markdown-export/
-└── Getting started/
-    ├── Installation.md
-    └── Installation.assets/
-        ├── 0dbc309d…​.png
-        └── 98e78675…​.png
+└── Acme Docs/
+    ├── Getting started.md
+    ├── Getting started/
+    │   ├── Installation.md
+    │   ├── Installation.assets/      # only with --with-images
+    │   │   └── 0dbc309d….png
+    │   └── Configuration.md
+    └── Architecture overview.md
 ```
 
-## End-to-end orchestrator
+Names come from page titles, made safe for the filesystem. When siblings share
+a title, the page ID is added to tell them apart. The output is the same with
+or without `--with-images`, apart from the `.assets/` folders. Folders become
+directories only. Blog posts and whiteboards are not exported.
 
-`scripts/export-to-markdown.sh` chains both tools: download, then convert.
+## Power users: composable subcommands
+
+`confluence-to-markdown URL` is shorthand for `confluence-to-markdown export URL`.
+The steps behind it are also available as separate subcommands, in the Unix
+style, so you can script them or pipe them together:
+
+| Command | What it does |
+| --- | --- |
+| `list URL` | Discover the hierarchy, apply the filters, and print each selected page with its Markdown path. Nothing is downloaded. |
+| `fetch URL\|- --as ENGINE` | Download each page in a raw engine format with no post-processing. `ENGINE` is `markdown` (default) or `word`. Use `-` to read pages from `list --format json` on stdin. |
+| `convert DOCS_DIR` | Offline: convert a folder of Word exports (Confluence's MHTML `.doc`, `.docx`) or HTML into Markdown, extracting images. Adds `--flatten`. |
+
+Run `confluence-to-markdown COMMAND --help` for every option.
 
 ```bash
-export CONFLUENCE_EMAIL="you@example.com"
-read -s CONFLUENCE_API_TOKEN; export CONFLUENCE_API_TOKEN; echo
+# Equivalent to --with-images, in two explicit steps
+confluence-to-markdown fetch URL --as word -o ./docs
+confluence-to-markdown convert ./docs -o ./markdown
 
-scripts/export-to-markdown.sh \
-  "https://your-site.atlassian.net/wiki/spaces/KEY/pages/12345/Title" \
-  --docs ./confluence-export \
-  --markdown ./markdown-export \
-  --clean-names
+# Pick pages with jq, then download only those
+confluence-to-markdown list URL --format json \
+  | jq -c 'select(.type == "page" and (.title | test("security"; "i")))' \
+  | confluence-to-markdown fetch - -o ./markdown
+
+# Which pages would be exported, as plain titles?
+confluence-to-markdown list URL --format json | jq -r 'select(.type == "page") | .title'
 ```
 
-Arguments after `--` are passed through to `confluence-word-export`, e.g.
-`scripts/export-to-markdown.sh URL --clean-names -- --include security`.
+### Machine-readable output
 
-## Scripting / composability
+Every command accepts:
 
-Both CLIs support `--format json`, writing one JSON object per line (JSON
-Lines / NDJSON) to stdout instead of prose — the human-readable notices you'd
-normally see move out of the way so stdout is safe to pipe into `jq`, `xargs`,
-or a future third tool. Each line has a `"type"` field (`run_started`, `page`,
-`file`, `result`, or `summary`) so consumers can filter with `jq 'select(...)'`.
+- `--format json`: writes one JSON object per line (JSON Lines) to stdout
+  instead of text.
+- `--manifest PATH`: writes the same JSON Lines record to a file while keeping
+  the normal text output.
 
-`confluence-word-export` gives each `result` a `status` of `DOWNLOADED`,
-`SKIPPED` (already present; not overwritten), `FAILED`, `EXCLUDED` (matched an
-exclude term, or sits beneath a page that did) or `UNSELECTED` (matched no
-include term). Before `UNSELECTED` existed, include-term misses were also
-reported as `EXCLUDED`; the `run_started` and `summary` lines now count the two
-separately (`excludedPages`/`unselectedPages`, `excluded`/`unselected`).
+Each line has a `type`:
+
+| Type | Meaning |
+| --- | --- |
+| `run_started` | Start of the run. |
+| `page`, `folder` | From `list`. |
+| `result` | One per page or file. |
+| `summary` | End-of-run totals. |
+
+A `result` from `export` or `fetch` has a `status` of `DOWNLOADED`,
+`SKIPPED` (the file already exists), `FAILED`, `EXCLUDED` or `UNSELECTED`. The
+statuses from `convert` are `CONVERTED`, `SKIPPED` and `FAILED`.
 
 ```bash
-# Which pages would download, as a plain list of titles?
-confluence-word-export URL --list-only --format json \
-  | jq -r 'select(.type == "page") | .title'
-
-# Fail a script if any conversion failed, without scraping prose:
-word-to-markdown ./confluence-export --format json \
-  | jq -c 'select(.type == "result" and .status == "failed")'
+# List the titles of any pages that failed, without parsing text
+confluence-to-markdown URL --format json \
+  | jq -r 'select(.type == "result" and .status == "FAILED") | .title'
 ```
 
-If you want a durable, parseable record of a run *without* giving up the
-human-readable terminal output, use `--manifest PATH` instead (or alongside)
-`--format json`: it always writes the same JSON Lines events to a file,
-regardless of `--format`.
-
-```bash
-confluence-word-export URL --manifest ./last-run.jsonl
-```
-
-## Exit codes
+### Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Completed with no download failures (skips are still success). |
-| 1 | One or more pages failed to download. |
+| 0 | Completed with no failures. Skipped files still count as success. |
+| 1 | One or more pages or files failed. |
 | 2 | Invalid arguments or configuration. |
 | 3 | Authentication or authorisation failure. |
-| 4 | Root page could not be retrieved. |
+| 4 | The root page or folder could not be retrieved. |
+
+## Corporate proxies / TLS interception
+
+Many corporate networks intercept HTTPS using their own certificate authority.
+`curl` keeps working because it trusts your operating system's certificate
+store. Plain Python does not, which causes errors like
+`certificate verify failed: self-signed certificate in certificate chain`.
+
+This tool uses [`truststore`](https://pypi.org/project/truststore/) to trust
+the **OS certificate store** by default: the macOS Keychain, the Windows
+certificate store, or the Linux system store. Those are the same CAs `curl`
+trusts. TLS verification stays fully enabled and no configuration is needed.
+To override this:
+
+```bash
+confluence-to-markdown URL --no-system-certs              # use certifi instead
+confluence-to-markdown URL --ca-bundle /path/to/corporate-ca.pem
+export REQUESTS_CA_BUNDLE=/path/to/corporate-ca.pem       # also honoured
+```
+
+As a last resort, `--insecure` disables verification. This is not recommended,
+and the tool prints a warning.
 
 ## Development
 
-Install with the dev extras (adds `pytest` and `ruff`):
-
 ```bash
-pip install -e ".[dev]"
+pip install -e ".[dev]"   # adds pytest and ruff
+pytest
+ruff check .
+ruff format .
 ```
 
-Run the test suite, linter, and formatter:
-
-```bash
-pytest                  # all tests (or e.g. tests/word_to_markdown)
-ruff check .            # lint
-ruff format .           # auto-format
-```
-
-### Project layout
-
-```text
-src/
-  confluence_word_export/   # Confluence -> Word downloader package
-  word_to_markdown/         # Word -> Markdown converter package
-scripts/
-  export-to-markdown.sh     # end-to-end orchestrator chaining both CLIs
-tests/
-  confluence_word_export/   # tests for the downloader
-  word_to_markdown/         # tests for the converter (+ shared fixtures)
-```
-
-Both packages live under `src/` (a "src layout"), so an editable install
-(`pip install -e .`) is required for imports to resolve during development.
-Tests are split per package, mirroring the source tree.
+The code lives in a single package, `src/confluence_to_markdown/`. See
+[architecture.md](architecture.md) for how it fits together and how to add a new
+export engine, and [GLOSSARY.md](GLOSSARY.md) for the terms used.
 
 ### Agent skills
 
@@ -363,45 +271,15 @@ the session.
 
 ### Contributing
 
-This is a small stopgap tool for a handful of people, so there's no separate
-`CONTRIBUTING.md` or heavyweight process — just:
+This is a small stopgap tool for a handful of people, so there is no separate
+`CONTRIBUTING.md` and no heavyweight process:
 
-- Run `pytest` and `ruff check .` / `ruff format .` before opening a PR (CI
-  runs the same checks on push/PR, see the badge above).
-- Keep changes small and focused; add or update tests alongside behaviour
-  changes.
-- Prefer extending the existing composable-CLI style (see "Project layout"
-  above) over adding one-off scripts.
-
-## Corporate proxies / TLS interception
-
-Many corporate networks intercept HTTPS with their own certificate authority.
-`curl` works in this setting because it trusts your operating system's
-certificate store; plain Python does not, which causes errors like
-`certificate verify failed: self-signed certificate in certificate chain`.
-
-This tool solves that automatically: it depends on
-[`truststore`](https://pypi.org/project/truststore/), so by default it uses the
-**OS trust store** (macOS Keychain, Windows cert store, Linux system store) —
-the same CAs `curl` trusts, including any your IT team installed. TLS
-verification stays fully enabled, and no configuration is needed.
-
-If you need to override the default:
-
-```bash
-# Explicitly force / disable the OS trust store
-confluence-word-export URL --system-certs
-confluence-word-export URL --no-system-certs
-
-# Trust a specific CA bundle instead
-confluence-word-export URL --ca-bundle /path/to/corporate-ca.pem
-export REQUESTS_CA_BUNDLE=/path/to/corporate-ca.pem
-```
-
-As a last resort you can disable verification with `--insecure` (not
-recommended, prints a warning).
+- Run `pytest`, `ruff check .` and `ruff format .` before opening a PR. CI runs
+  the same checks.
+- Keep changes small and focused, and add or update tests alongside any
+  behaviour change.
 
 ## Security note
 
-Word exports inherit the sensitivity of their source pages. Store and
-share them accordingly.
+Exported Markdown, Word files and images carry the same sensitivity as the
+Confluence pages they came from. Store and share them accordingly.
