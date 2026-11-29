@@ -18,6 +18,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from confluence_to_markdown.confluence.auth import scrubbed_environ
 from confluence_to_markdown.errors import BackendError
 
 
@@ -106,6 +107,7 @@ class PandocBackend(Backend):
                 input=stdin.encode("utf-8") if stdin is not None else None,
                 capture_output=True,
                 check=True,
+                env=scrubbed_environ(),
             )
         except FileNotFoundError as exc:  # pragma: no cover
             raise BackendError("pandoc binary not found on PATH.") from exc

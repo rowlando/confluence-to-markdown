@@ -80,7 +80,10 @@ uv tool uninstall confluence-to-markdown
 
 Create an API token at
 <https://id.atlassian.com/manage-profile/security/api-tokens>. Credentials are
-sent as HTTP Basic auth and are never logged, printed, or written to disk.
+sent as HTTP Basic auth, only to the Confluence site in the URL you pass (never
+to another host, port, or over plain HTTP, even after a redirect), and are never
+logged, printed, or written to disk. Unexpected errors print a short message
+without a traceback; set `CONFLUENCE_TO_MARKDOWN_DEBUG=1` to see it.
 
 ## Images: `--with-images`
 
@@ -248,8 +251,9 @@ confluence-to-markdown URL --ca-bundle /path/to/corporate-ca.pem
 export REQUESTS_CA_BUNDLE=/path/to/corporate-ca.pem       # also honoured
 ```
 
-As a last resort, `--insecure` disables verification. This is not recommended,
-and the tool prints a warning.
+As a last resort, `--insecure` disables verification. This is not recommended:
+anyone able to intercept the connection can read your API token. The tool prints
+a warning when you use it.
 
 ## Development
 

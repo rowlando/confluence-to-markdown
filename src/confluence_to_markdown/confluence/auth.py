@@ -1,7 +1,8 @@
 """Authentication handling.
 
 Credentials are read only from environment variables and applied as HTTP Basic
-authentication to every request. They are never logged, printed, or persisted.
+authentication, but only to requests for the Confluence site they were loaded
+for. They are never logged, printed, or persisted.
 """
 
 from __future__ import annotations
@@ -10,8 +11,10 @@ import os
 
 import requests
 from requests.adapters import HTTPAdapter
+from requests.auth import HTTPBasicAuth
 from urllib3.util.retry import Retry
 
+from confluence_to_markdown.confluence.urls import origin_of
 from confluence_to_markdown.errors import AuthError
 from confluence_to_markdown.models import Auth
 
@@ -54,6 +57,18 @@ def load_auth(env: dict[str, str] | None = None) -> Auth:
     return Auth(email=email, api_token=token)
 
 
+def scrubbed_environ() -> dict[str, str]:
+    """Return ``os.environ`` without the credential variables.
+
+    Used for child processes, which have no need for the API token.
+    """
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper() not in (EMAIL_ENV_VAR, TOKEN_ENV_VAR)
+    }
+
+
 def enable_system_trust_store() -> bool:
     """Make Python's TLS use the operating-system trust store, like ``curl``.
 
@@ -71,8 +86,45 @@ def enable_system_trust_store() -> bool:
     return True
 
 
-def build_session(auth: Auth, verify: bool | str | None = None) -> requests.Session:
+class OriginBoundAuth(HTTPBasicAuth):
+    """HTTP Basic auth that is only sent to one origin (scheme, host, port)."""
+
+    def __init__(self, auth: Auth, site_url: str) -> None:
+        super().__init__(*auth.as_basic_auth())
+        self._origin = origin_of(site_url)
+
+    def __call__(self, r):
+        if origin_of(r.url) == self._origin:
+            return super().__call__(r)
+        return r
+
+    def __repr__(self) -> str:
+        return f"OriginBoundAuth(origin={self._origin!r})"
+
+
+class OriginBoundSession(requests.Session):
+    """A session that never re-attaches credentials after a redirect.
+
+    ``requests`` would otherwise consult ``~/.netrc`` for the redirect target
+    and could keep the ``Authorization`` header on a scheme downgrade.
+    """
+
+    def __init__(self, site_url: str) -> None:
+        super().__init__()
+        self._origin = origin_of(site_url)
+
+    def rebuild_auth(self, prepared_request, response):
+        if origin_of(prepared_request.url) != self._origin:
+            prepared_request.headers.pop("Authorization", None)
+
+
+def build_session(
+    auth: Auth, site_url: str, verify: bool | str | None = None
+) -> requests.Session:
     """Return a ``requests`` session pre-configured with Basic auth and retries.
+
+    Credentials are bound to the origin of ``site_url``: they are never sent to
+    another host, port, or scheme, including via redirects.
 
     ``verify`` controls TLS certificate verification and is passed through to
     ``requests``:
@@ -82,8 +134,8 @@ def build_session(auth: Auth, verify: bool | str | None = None) -> requests.Sess
     * a path string trusts an additional CA bundle (e.g. a corporate proxy CA);
     * ``False`` disables verification entirely (insecure).
     """
-    session = requests.Session()
-    session.auth = auth.as_basic_auth()
+    session = OriginBoundSession(site_url)
+    session.auth = OriginBoundAuth(auth, site_url)
     session.headers.update({"User-Agent": USER_AGENT})
     if verify is not None:
         session.verify = verify

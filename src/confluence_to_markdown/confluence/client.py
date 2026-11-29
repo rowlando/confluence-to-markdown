@@ -14,6 +14,7 @@ from urllib.parse import urljoin
 
 import requests
 
+from confluence_to_markdown.confluence.urls import origin_of
 from confluence_to_markdown.errors import (
     TLS_HINT,
     AuthError,
@@ -35,32 +36,39 @@ class ConfluenceClient:
     def __init__(
         self,
         site_url: str,
-        auth: Auth,
+        auth: Auth | None,
         session: requests.Session | None = None,
         timeout: tuple[float, float] = DEFAULT_TIMEOUT,
     ) -> None:
         self.site_url = site_url.rstrip("/")
-        self.auth = auth
         self.timeout = timeout
         if session is None:
+            if auth is None:
+                raise UsageError("Credentials are required to create a session.")
             from confluence_to_markdown.confluence.auth import build_session
 
-            session = build_session(auth)
+            session = build_session(auth, self.site_url)
         self.session = session
+        self._origin = origin_of(self.site_url)
 
     # -- HTTP helpers -----------------------------------------------------
 
     def _get_json(
         self, path_or_url: str, *, params: dict[str, Any] | None = None
     ) -> dict:
-        if path_or_url.startswith("http"):
+        if path_or_url.startswith(("http://", "https://")):
             url = path_or_url
         else:
             url = urljoin(self.site_url + "/", path_or_url.lstrip("/"))
+        # Server-supplied links must stay on the site the credentials belong to.
+        if origin_of(url) != self._origin:
+            raise RootDiscoveryError(
+                "Refusing to follow a link that leaves the Confluence site."
+            )
 
         try:
             response = self.session.get(
-                url, params=params, timeout=self.timeout, allow_redirects=True
+                url, params=params, timeout=self.timeout, allow_redirects=False
             )
         except requests.exceptions.SSLError as exc:
             raise RootDiscoveryError(
@@ -167,6 +175,11 @@ class ConfluenceClient:
 
 def _raise_for_status(response: requests.Response) -> None:
     status = response.status_code
+    if 300 <= status < 400:
+        raise RootDiscoveryError(
+            f"Confluence redirected the request (HTTP {status}); "
+            "redirects are not followed. Check the page URL."
+        )
     if status < 400:
         return
     if status in (401,):

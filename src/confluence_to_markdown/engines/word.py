@@ -5,10 +5,10 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import requests
 
+from confluence_to_markdown.confluence.urls import origin_of
 from confluence_to_markdown.errors import AuthError
 from confluence_to_markdown.models import (
     STATUS_DOWNLOADED,
@@ -51,7 +51,7 @@ class WordEngine:
         self.site_url = site_url.rstrip("/")
         self.session = session
         self.timeout = timeout
-        self._allowed_host = urlsplit(self.site_url).netloc
+        self._origin = origin_of(self.site_url)
 
     def download(
         self, placed: PlacedPage, root: Path, *, overwrite: bool
@@ -113,13 +113,16 @@ class WordEngine:
         return DownloadResult(page, STATUS_DOWNLOADED, target_path, None)
 
     def _check_redirect_host(self, response: requests.Response) -> None:
-        """Ensure credentials were not followed to an unrelated host."""
+        """Reject responses that came from another origin.
+
+        The session already withholds credentials from any other origin; this
+        stops the export from accepting content served by one.
+        """
         for hop in list(response.history) + [response]:
-            host = urlsplit(hop.url).netloc
-            if host and host != self._allowed_host:
+            if origin_of(hop.url) != self._origin:
                 raise AuthError(
-                    f"Refusing response: redirect left the expected host "
-                    f"({self._allowed_host} -> {host})."
+                    "Refusing response: redirect left the Confluence site "
+                    f"({self._origin[1]} -> {origin_of(hop.url)[1]})."
                 )
 
     def _stream_to_file(self, response: requests.Response, target_path: Path) -> None:

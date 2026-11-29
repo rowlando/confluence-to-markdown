@@ -123,7 +123,7 @@ def patch_confluence(monkeypatch, session=None) -> FakeConfluence:
     monkeypatch.setattr(options, "load_auth", lambda: Auth("a@b.com", "tok"))
     monkeypatch.setattr(options, "enable_system_trust_store", lambda: True)
 
-    def build_session(auth, verify=None):
+    def build_session(auth, site_url, verify=None):
         session.verify = verify
         return session
 

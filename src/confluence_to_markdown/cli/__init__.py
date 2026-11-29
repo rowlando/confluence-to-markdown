@@ -8,13 +8,19 @@ users.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from confluence_to_markdown import __version__
 from confluence_to_markdown.cli import convert, export, fetch, listing
-from confluence_to_markdown.errors import EXIT_INVALID_USAGE, ConfluenceToMarkdownError
+from confluence_to_markdown.errors import (
+    EXIT_FAILURES,
+    EXIT_INVALID_USAGE,
+    ConfluenceToMarkdownError,
+)
 
 PROG = "confluence-to-markdown"
+DEBUG_ENV_VAR = "CONFLUENCE_TO_MARKDOWN_DEBUG"
 COMMANDS = {"export": export, "list": listing, "fetch": fetch, "convert": convert}
 _TOP_LEVEL_FLAGS = {"-h", "--help", "--version"}
 
@@ -62,3 +68,12 @@ def main(argv: list[str] | None = None) -> int:
     except ConfluenceToMarkdownError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return exc.exit_code
+    except Exception as exc:
+        if os.environ.get(DEBUG_ENV_VAR):
+            raise
+        print(
+            f"error: unexpected {type(exc).__name__}. Set {DEBUG_ENV_VAR}=1 "
+            "to show the full traceback.",
+            file=sys.stderr,
+        )
+        return EXIT_FAILURES
