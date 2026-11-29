@@ -106,9 +106,16 @@ functions. Put anything more complex in a script and point the variable at it.
 **macOS (Keychain)**
 
 ```bash
-security add-generic-password -a "$USER" -s confluence-to-markdown -w   # prompts for the token
+# zsh (the macOS default). In bash use: read -r -s -p "Token: " t
+read -r -s "t?Token: " && security add-generic-password -U -a "$USER" -s confluence-to-markdown -w "$t"; unset t
 export CONFLUENCE_CREDENTIAL_COMMAND="security find-generic-password -a $USER -s confluence-to-markdown -w"
 ```
+
+`$USER` is your macOS login name; it only has to match between the store and
+lookup commands. Do not let `security ... -w` prompt for the token itself: that
+prompt truncates input at 128 characters, and Atlassian tokens are longer,
+which gives a 401/404. The token is briefly visible in the process list while
+`security` runs.
 
 **Linux (Secret Service, e.g. GNOME Keyring/KWallet)**: needs `secret-tool`
 installed and an unlocked desktop session; it does not work headless.
@@ -147,6 +154,9 @@ keep the file in your user profile.
   the source you meant to use (check the "Using Confluence API token from ..."
   line).
 - **403**: your account cannot view that page or space.
+- **Works with `CONFLUENCE_API_TOKEN` but not a stored token**: the stored
+  value differs (truncated or has extra characters). Compare lengths with
+  `<your command> | tr -d '\n' | wc -c` against `printf '%s' "$CONFLUENCE_API_TOKEN" | wc -c`.
 - **command not found / failed / timed out**: the CLI is not installed, or the
   vault is locked or signed out.
 - **file permission error**: run `chmod 600` on the token file.
