@@ -176,3 +176,64 @@ class TestTokenSources:
     def test_email_required_independently(self):
         with pytest.raises(AuthError, match="CONFLUENCE_EMAIL"):
             load_auth({"CONFLUENCE_API_TOKEN": "t"})
+
+    def test_empty_and_missing_file(self, tmp_path):
+        empty = tmp_path / "empty"
+        empty.write_text("\n")
+        empty.chmod(0o600)
+        with pytest.raises(AuthError, match="is empty"):
+            load_auth({**self.EMAIL, "CONFLUENCE_API_TOKEN_FILE": str(empty)})
+        with pytest.raises(AuthError, match="Cannot read"):
+            load_auth(
+                {**self.EMAIL, "CONFLUENCE_API_TOKEN_FILE": str(tmp_path / "nope")}
+            )
+
+    def test_command_timeout(self, monkeypatch):
+        monkeypatch.setattr(auth_mod, "_COMMAND_TIMEOUT_SECONDS", 1)
+        cmd = f'{sys.executable} -c "import time; time.sleep(30)"'
+        with pytest.raises(AuthError, match="did not finish"):
+            load_auth({**self.EMAIL, "CONFLUENCE_CREDENTIAL_COMMAND": cmd})
+
+    def test_command_output_cap(self, monkeypatch):
+        monkeypatch.setattr(auth_mod, "_MAX_TOKEN_BYTES", 10)
+        cmd = f"{sys.executable} -c \"print('x' * 50)\""
+        with pytest.raises(AuthError, match="too much output"):
+            load_auth({**self.EMAIL, "CONFLUENCE_CREDENTIAL_COMMAND": cmd})
+
+    def test_file_beats_command_and_reports_source(self, tmp_path, capsys):
+        f = tmp_path / "t"
+        f.write_text("file-token")
+        f.chmod(0o600)
+        env = {
+            **self.EMAIL,
+            "CONFLUENCE_API_TOKEN_FILE": str(f),
+            "CONFLUENCE_CREDENTIAL_COMMAND": f"{sys.executable} -c \"print('c')\"",
+        }
+        assert load_auth(env).api_token == "file-token"
+        assert "CONFLUENCE_API_TOKEN_FILE" in capsys.readouterr().err
+
+    def test_command_source_reported_without_value(self, capsys):
+        cmd = f"{sys.executable} -c \"print('cmd-secret')\""
+        load_auth({**self.EMAIL, "CONFLUENCE_CREDENTIAL_COMMAND": cmd})
+        err = capsys.readouterr().err
+        assert "CONFLUENCE_CREDENTIAL_COMMAND" in err
+        assert "cmd-secret" not in err
+
+    def test_cli_reports_credential_error_without_traceback(
+        self, monkeypatch, capsys, tmp_path
+    ):
+        from confluence_to_markdown.cli import main
+
+        for name in (
+            "CONFLUENCE_API_TOKEN",
+            "CONFLUENCE_API_TOKEN_FILE",
+            "CONFLUENCE_CREDENTIAL_COMMAND",
+        ):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("CONFLUENCE_EMAIL", "a@b.com")
+        monkeypatch.setenv("CONFLUENCE_API_TOKEN_FILE", str(tmp_path / "nope"))
+        code = main(["list", "https://x.atlassian.net/wiki/spaces/K/pages/1/T"])
+        err = capsys.readouterr().err
+        assert code != 0
+        assert "Cannot read CONFLUENCE_API_TOKEN_FILE" in err
+        assert "Traceback" not in err
