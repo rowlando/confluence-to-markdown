@@ -200,7 +200,7 @@ class TestList:
     def test_text_shows_tree_and_downloads_nothing(self, monkeypatch, tmp_path, capsys):
         session = patch_confluence(monkeypatch)
         assert main(["list", URL]) == 0
-        out = capsys.readouterr().out
+        out = capsys.readouterr().out.replace("\\", "/")
         assert "Archive/" in out
         assert "Authentication  ->  Acme Docs/Team wiki/Authentication.md" in out
         assert session.markdown_exports == session.word_exports == []

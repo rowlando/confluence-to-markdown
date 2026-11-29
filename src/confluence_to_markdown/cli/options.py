@@ -94,7 +94,8 @@ def add_reporting_options(parser: argparse.ArgumentParser) -> None:
 def add_tls_options(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group(
         "TLS (corporate proxies)",
-        "Credentials come from CONFLUENCE_EMAIL and CONFLUENCE_API_TOKEN.",
+        "Credentials: CONFLUENCE_EMAIL plus a token from CONFLUENCE_API_TOKEN, "
+        "CONFLUENCE_API_TOKEN_FILE, CONFLUENCE_CREDENTIAL_COMMAND or a prompt.",
     )
     group.add_argument(
         "--ca-bundle",

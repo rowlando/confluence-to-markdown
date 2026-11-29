@@ -10,8 +10,8 @@ from pathlib import Path
 class Auth:
     """HTTP Basic authentication credentials for Confluence Cloud.
 
-    Credentials are read from environment variables and must never be logged,
-    printed, or written to disk.
+    Credentials are loaded at startup (see ``confluence.auth``) and must never
+    be logged, printed, or written by this tool.
     """
 
     email: str

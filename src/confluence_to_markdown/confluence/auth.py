@@ -1,13 +1,20 @@
 """Authentication handling.
 
-Credentials are read only from environment variables and applied as HTTP Basic
-authentication, but only to requests for the Confluence site they were loaded
-for. They are never logged, printed, or persisted.
+The email comes from an environment variable; the token from an environment
+variable, a user-owned file, a user-supplied command, or a hidden prompt. They
+are applied as HTTP Basic authentication, but only to requests for the
+Confluence site they were loaded for. The tool never logs, prints, or writes
+them; a file or vault you choose may persist the token.
 """
 
 from __future__ import annotations
 
+import getpass
 import os
+import shlex
+import stat
+import subprocess
+import sys
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -20,6 +27,10 @@ from confluence_to_markdown.models import Auth
 
 EMAIL_ENV_VAR = "CONFLUENCE_EMAIL"
 TOKEN_ENV_VAR = "CONFLUENCE_API_TOKEN"
+TOKEN_FILE_ENV_VAR = "CONFLUENCE_API_TOKEN_FILE"
+COMMAND_ENV_VAR = "CONFLUENCE_CREDENTIAL_COMMAND"
+_COMMAND_TIMEOUT_SECONDS = 30
+_MAX_TOKEN_BYTES = 8192
 
 # A sensible default so credentials are never accidentally leaked via the UA.
 USER_AGENT = "confluence-to-markdown"
@@ -29,31 +40,133 @@ _RETRY_STATUSES = (429, 500, 502, 503, 504)
 _MAX_RETRIES = 3
 
 
-def load_auth(env: dict[str, str] | None = None) -> Auth:
-    """Load credentials from the environment.
+def _read_token_file(path: str) -> str:
+    """Read a token from a file the user controls.
 
-    Raises :class:`AuthError` with a clear message if either variable is missing
-    or empty. The error message never includes the token value.
+    On POSIX the file must be a regular file owned by the current user with no
+    group/world access, and symlinks are refused. Windows ACLs are not checked.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise AuthError(
+            f"Cannot read {TOKEN_FILE_ENV_VAR} ({path}): {exc.strerror}."
+        ) from None
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise AuthError(f"{TOKEN_FILE_ENV_VAR} ({path}) is not a regular file.")
+        if os.name == "posix":
+            if st.st_uid != os.getuid():
+                raise AuthError(f"{TOKEN_FILE_ENV_VAR} ({path}) is not owned by you.")
+            if st.st_mode & 0o077:
+                raise AuthError(
+                    f"{TOKEN_FILE_ENV_VAR} ({path}) is accessible by other users. "
+                    f"Run: chmod 600 {path}"
+                )
+        data = fh.read(_MAX_TOKEN_BYTES + 1)
+    if len(data) > _MAX_TOKEN_BYTES:
+        raise AuthError(f"{TOKEN_FILE_ENV_VAR} ({path}) is too large for a token.")
+    token = data.decode("utf-8", "replace").strip()
+    if not token:
+        raise AuthError(f"{TOKEN_FILE_ENV_VAR} ({path}) is empty.")
+    return token
+
+
+def _split_command(command: str) -> list[str]:
+    """Split ``command`` into argv without invoking a shell (Windows-safe)."""
+    posix = os.name == "posix"
+    parts = shlex.split(command, posix=posix)
+    if not posix:
+        parts = [
+            p[1:-1] if len(p) > 1 and p[0] == p[-1] and p[0] in "\"'" else p
+            for p in parts
+        ]
+    return parts
+
+
+def _run_credential_command(command: str) -> str:
+    argv = _split_command(command)
+    if not argv:
+        raise AuthError(f"{COMMAND_ENV_VAR} is empty.")
+    try:
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            timeout=_COMMAND_TIMEOUT_SECONDS,
+            stdin=subprocess.DEVNULL,
+            shell=False,
+            check=False,
+        )
+    except FileNotFoundError:
+        raise AuthError(f"{COMMAND_ENV_VAR}: command not found: {argv[0]}") from None
+    except subprocess.TimeoutExpired:
+        raise AuthError(
+            f"{COMMAND_ENV_VAR} did not finish within "
+            f"{_COMMAND_TIMEOUT_SECONDS} seconds (is the vault locked?)."
+        ) from None
+    except OSError as exc:
+        raise AuthError(f"{COMMAND_ENV_VAR} could not run: {exc.strerror}.") from None
+    if proc.returncode != 0:
+        raise AuthError(
+            f"{COMMAND_ENV_VAR} ({argv[0]}) failed with exit code "
+            f"{proc.returncode} (is the vault locked or signed out?)."
+        )
+    if len(proc.stdout) > _MAX_TOKEN_BYTES:
+        raise AuthError(f"{COMMAND_ENV_VAR} printed too much output for a token.")
+    token = proc.stdout.decode("utf-8", "replace").strip()
+    if not token:
+        raise AuthError(f"{COMMAND_ENV_VAR} ({argv[0]}) printed no token.")
+    return token
+
+
+def _prompt_token() -> str | None:
+    """Ask for the token on an interactive terminal only; never read a pipe."""
+    if not (sys.stdin.isatty() and sys.stderr.isatty()):
+        return None
+    return getpass.getpass("Confluence API token (input hidden): ", stream=sys.stderr)
+
+
+def load_auth(env: dict[str, str] | None = None) -> Auth:
+    """Load credentials.
+
+    The email comes from ``CONFLUENCE_EMAIL``. The token comes from the first
+    of: ``CONFLUENCE_API_TOKEN``, ``CONFLUENCE_API_TOKEN_FILE``,
+    ``CONFLUENCE_CREDENTIAL_COMMAND``, or a hidden prompt on a terminal. A
+    configured source that fails is an error, not a reason to try the next one.
+    The chosen source (never the value) is reported on stderr.
     """
     source = os.environ if env is None else env
 
     email = (source.get(EMAIL_ENV_VAR) or "").strip()
-    token = (source.get(TOKEN_ENV_VAR) or "").strip()
-
-    missing = []
     if not email:
-        missing.append(EMAIL_ENV_VAR)
-    if not token:
-        missing.append(TOKEN_ENV_VAR)
-
-    if missing:
-        names = " and ".join(missing)
         raise AuthError(
-            f"Missing required environment variable(s): {names}. "
-            f"Set {EMAIL_ENV_VAR} to your Confluence account email and "
-            f"{TOKEN_ENV_VAR} to a personal API token."
+            f"Missing {EMAIL_ENV_VAR}: set it to your Atlassian account email. "
+            f"The token comes from {TOKEN_ENV_VAR}, {TOKEN_FILE_ENV_VAR}, "
+            f"{COMMAND_ENV_VAR}, or a prompt. See the Credentials section of "
+            "the README."
         )
 
+    token = (source.get(TOKEN_ENV_VAR) or "").strip()
+    origin = TOKEN_ENV_VAR
+    if not token:
+        path = (source.get(TOKEN_FILE_ENV_VAR) or "").strip()
+        command = (source.get(COMMAND_ENV_VAR) or "").strip()
+        if path:
+            token, origin = _read_token_file(path), TOKEN_FILE_ENV_VAR
+        elif command:
+            token, origin = _run_credential_command(command), COMMAND_ENV_VAR
+        else:
+            token, origin = (_prompt_token() or "").strip(), "prompt"
+    if not token:
+        raise AuthError(
+            f"Missing API token. Set {TOKEN_ENV_VAR}, {TOKEN_FILE_ENV_VAR} or "
+            f"{COMMAND_ENV_VAR}, or run in a terminal to be prompted. "
+            "See the Credentials section of the README."
+        )
+
+    print(f"Using Confluence API token from {origin}.", file=sys.stderr)
     return Auth(email=email, api_token=token)
 
 
@@ -65,7 +178,8 @@ def scrubbed_environ() -> dict[str, str]:
     return {
         k: v
         for k, v in os.environ.items()
-        if k.upper() not in (EMAIL_ENV_VAR, TOKEN_ENV_VAR)
+        if k.upper()
+        not in (EMAIL_ENV_VAR, TOKEN_ENV_VAR, TOKEN_FILE_ENV_VAR, COMMAND_ENV_VAR)
     }
 
 
