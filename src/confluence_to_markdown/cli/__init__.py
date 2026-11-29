@@ -37,7 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
             f"  {PROG} URL --include security --exclude draft\n"
             f"  {PROG} list URL                 # preview what would be exported\n\n"
             f"Run '{PROG} export --help' for every export option.\n"
-            "Credentials are read from CONFLUENCE_EMAIL and CONFLUENCE_API_TOKEN."
+            "Credentials: CONFLUENCE_EMAIL plus a token from CONFLUENCE_API_TOKEN,\n"
+            "CONFLUENCE_API_TOKEN_FILE, CONFLUENCE_CREDENTIAL_COMMAND or a prompt."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
