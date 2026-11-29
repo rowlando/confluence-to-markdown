@@ -117,7 +117,7 @@ prompt truncates input at 128 characters, and Atlassian tokens are longer,
 which gives a 401/404. The token is briefly visible in the process list while
 `security` runs.
 
-**Linux (Secret Service, e.g. GNOME Keyring/KWallet)**: needs `secret-tool`
+**Linux (Secret Service, e.g. GNOME Keyring/KWallet)** *(untested recipe)*: needs `secret-tool`
 installed and an unlocked desktop session; it does not work headless.
 
 ```bash
@@ -125,7 +125,7 @@ secret-tool store --label=confluence-to-markdown service confluence-to-markdown 
 export CONFLUENCE_CREDENTIAL_COMMAND="secret-tool lookup service confluence-to-markdown"
 ```
 
-**Windows (PowerShell SecretManagement)**: install `Microsoft.PowerShell.SecretManagement`
+**Windows (PowerShell SecretManagement)** *(untested recipe)*: install `Microsoft.PowerShell.SecretManagement`
 and a vault module, register and unlock a vault, then store the token with
 `Set-Secret`. Wrap the lookup in a small `.ps1` script that prints it and use
 `$env:CONFLUENCE_CREDENTIAL_COMMAND = 'powershell -NoProfile -File C:\path\get-token.ps1'`.
