@@ -134,7 +134,7 @@ def connect(args: argparse.Namespace, site_url: str) -> Connection:
     """Load credentials, apply the TLS strategy, and build a session."""
     auth = load_auth()
     verify = configure_tls(args)
-    return Connection(site_url, build_session(auth, verify=verify))
+    return Connection(site_url, build_session(auth, site_url, verify=verify))
 
 
 def load_selection(args: argparse.Namespace) -> tuple[Connection, Selection, Path]:
@@ -243,7 +243,8 @@ def configure_tls(args: argparse.Namespace) -> bool | str | None:
 
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         print(
-            "warning: TLS certificate verification is disabled (--insecure).",
+            "warning: TLS certificate verification is disabled (--insecure); "
+            "your API token can be intercepted.",
             file=sys.stderr,
         )
         return verify

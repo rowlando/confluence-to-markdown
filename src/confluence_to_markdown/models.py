@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -15,14 +15,11 @@ class Auth:
     """
 
     email: str
-    api_token: str
+    api_token: str = field(repr=False)
 
     def as_basic_auth(self) -> tuple[str, str]:
         """Return the ``(username, password)`` tuple for ``requests`` Basic auth."""
         return (self.email, self.api_token)
-
-    def __repr__(self) -> str:  # pragma: no cover - defensive credential hiding
-        return f"Auth(email={self.email!r}, api_token='***')"
 
 
 @dataclass(frozen=True)

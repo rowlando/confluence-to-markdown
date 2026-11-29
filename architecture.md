@@ -124,7 +124,10 @@ Safety guarantees:
 - Paths read by `fetch -` are untrusted input: absolute paths and `..` are
   rejected.
 - Credentials come only from environment variables, are sent as HTTP Basic
-  auth, and are never logged or written to disk.
+  auth, and are never logged or written to disk. They are bound to the site's
+  origin (scheme, host, port): the session withholds them from any other origin,
+  including after redirects, and ignores `.netrc`. Server-supplied links that
+  leave the site are refused. Child processes get an environment without them.
 - TLS verification is on by default and uses the OS trust store, which works
   behind corporate proxies.
 
