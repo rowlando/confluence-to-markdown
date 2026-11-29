@@ -42,11 +42,9 @@ plain Markdown files and lets you decide what to do with them.
 # 1. Install (no clone needed; uv fetches a suitable Python for you)
 uv tool install git+https://github.com/rowlando/confluence-to-markdown@v0.2.0
 
-# 2. Set your Confluence credentials for this shell session
-export CONFLUENCE_EMAIL="you@example.com"
-read -s CONFLUENCE_API_TOKEN   # paste an API token, then press Enter
-export CONFLUENCE_API_TOKEN
-echo
+# 2. Tell it your email (create a token first: see "Credentials" below)
+export CONFLUENCE_EMAIL="you@example.com"      # PowerShell: $env:CONFLUENCE_EMAIL = "you@example.com"
+                                               # cmd.exe:    set CONFLUENCE_EMAIL=you@example.com
 
 # 3. Export a page (or folder) and everything beneath it
 confluence-to-markdown "https://your-site.atlassian.net/wiki/spaces/KEY/pages/12345/Title"
@@ -54,7 +52,9 @@ confluence-to-markdown "https://your-site.atlassian.net/wiki/spaces/KEY/pages/12
 
 The Markdown lands in `./markdown-export` (change it with `-o DIR`). Running
 the command again skips files that already exist; pass `--overwrite` to
-refresh them.
+refresh them. With no token configured, the first run asks for it on a
+terminal (input hidden). To check your credentials and access without exporting
+anything, run `confluence-to-markdown list URL`.
 
 ### Installing
 
@@ -78,12 +78,89 @@ uv tool install --force git+https://github.com/rowlando/confluence-to-markdown@v
 uv tool uninstall confluence-to-markdown
 ```
 
+## Credentials
+
 Create an API token at
-<https://id.atlassian.com/manage-profile/security/api-tokens>. Credentials are
-sent as HTTP Basic auth, only to the Confluence site in the URL you pass (never
-to another host, port, or over plain HTTP, even after a redirect), and are never
-logged, printed, or written to disk. Unexpected errors print a short message
-without a traceback; set `CONFLUENCE_TO_MARKDOWN_DEBUG=1` to see it.
+<https://id.atlassian.com/manage-profile/security/api-tokens>. The email comes
+from `CONFLUENCE_EMAIL` (not secret, so it is fine in your shell profile). The
+token comes from the first of these that is set:
+
+1. `CONFLUENCE_API_TOKEN` (the token itself)
+2. `CONFLUENCE_API_TOKEN_FILE` (path to a file containing only the token)
+3. `CONFLUENCE_CREDENTIAL_COMMAND` (a command that prints the token)
+4. a hidden prompt, only when run in an interactive terminal
+
+The tool reports which source it used on stderr, never the value. If a source
+is set but fails (unreadable file, locked vault, empty output) the tool stops
+with an error rather than trying the next one. To fall through, unset the
+higher-priority variable (`unset CONFLUENCE_API_TOKEN`, or
+`Remove-Item Env:CONFLUENCE_API_TOKEN` in PowerShell).
+
+### Remember your token
+
+The tool never writes your token anywhere. To avoid re-entering it, keep it in
+a store you choose and point the tool at it. The command is run directly, not
+through a shell: an executable plus arguments, with no pipes, `$VAR`, or shell
+functions. Put anything more complex in a script and point the variable at it.
+
+**macOS (Keychain)**
+
+```bash
+security add-generic-password -a "$USER" -s confluence-to-markdown -w   # prompts for the token
+export CONFLUENCE_CREDENTIAL_COMMAND="security find-generic-password -a $USER -s confluence-to-markdown -w"
+```
+
+**Linux (Secret Service, e.g. GNOME Keyring/KWallet)**: needs `secret-tool`
+installed and an unlocked desktop session; it does not work headless.
+
+```bash
+secret-tool store --label=confluence-to-markdown service confluence-to-markdown   # prompts
+export CONFLUENCE_CREDENTIAL_COMMAND="secret-tool lookup service confluence-to-markdown"
+```
+
+**Windows (PowerShell SecretManagement)**: install `Microsoft.PowerShell.SecretManagement`
+and a vault module, register and unlock a vault, then store the token with
+`Set-Secret`. Wrap the lookup in a small `.ps1` script that prints it and use
+`$env:CONFLUENCE_CREDENTIAL_COMMAND = 'powershell -NoProfile -File C:\path\get-token.ps1'`.
+Use `$env:` for the current session; to persist the variable, set it in your
+user environment and open a new shell.
+
+**1Password / pass**: with the CLI installed and signed in, e.g.
+`export CONFLUENCE_CREDENTIAL_COMMAND="op read op://Private/Confluence/credential"`
+or `"pass show confluence"`.
+
+**Token file**
+
+```bash
+umask 077
+read -r -s -p "Token: " t && printf '%s' "$t" > ~/.confluence-token; unset t
+export CONFLUENCE_API_TOKEN_FILE=~/.confluence-token
+```
+
+On macOS and Linux the file must be yours with no group/world access
+(`chmod 600`), and symlinks are refused. On Windows the tool cannot check ACLs;
+keep the file in your user profile.
+
+### Troubleshooting
+
+- **401**: wrong email or token, or a stale `CONFLUENCE_API_TOKEN` is overriding
+  the source you meant to use (check the "Using Confluence API token from ..."
+  line).
+- **403**: your account cannot view that page or space.
+- **command not found / failed / timed out**: the CLI is not installed, or the
+  vault is locked or signed out.
+- **file permission error**: run `chmod 600` on the token file.
+- Trailing newlines (LF or CRLF) in the token file or command output are ignored.
+
+### Security notes
+
+Credentials are sent as HTTP Basic auth, only to the Confluence site in the URL
+you pass (never to another host, port, or over plain HTTP, even after a
+redirect). The tool does not log, print, or write them; any file or vault you
+choose may persist the token. Other processes running as your user can read any
+of these stores, so revoke a token at Atlassian if it is exposed. Unexpected
+errors print a short message without a traceback; set
+`CONFLUENCE_TO_MARKDOWN_DEBUG=1` to see it.
 
 ## Images: `--with-images`
 

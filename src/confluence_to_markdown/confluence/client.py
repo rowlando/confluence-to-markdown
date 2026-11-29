@@ -184,8 +184,9 @@ def _raise_for_status(response: requests.Response) -> None:
         return
     if status in (401,):
         raise AuthError(
-            "Authentication failed (HTTP 401). Check CONFLUENCE_EMAIL and "
-            "CONFLUENCE_API_TOKEN."
+            "Authentication failed (HTTP 401). Check CONFLUENCE_EMAIL and your "
+            "API token (a stale CONFLUENCE_API_TOKEN overrides a token file, "
+            "credential command, or prompt)."
         )
     if status in (403,):
         raise AuthError(

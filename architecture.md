@@ -123,8 +123,10 @@ Safety guarantees:
   existing file survives `--overwrite`.
 - Paths read by `fetch -` are untrusted input: absolute paths and `..` are
   rejected.
-- Credentials come only from environment variables, are sent as HTTP Basic
-  auth, and are never logged or written to disk. They are bound to the site's
+- The email comes from an environment variable; the token from an environment
+  variable, a user-owned file, a user-supplied command (run without a shell),
+  or a hidden prompt. They are sent as HTTP Basic auth and are never logged;
+  the tool never writes them. They are bound to the site's
   origin (scheme, host, port): the session withholds them from any other origin,
   including after redirects, and ignores `.netrc`. Server-supplied links that
   leave the site are refused. Child processes get an environment without them.
