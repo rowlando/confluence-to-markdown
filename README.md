@@ -100,26 +100,20 @@ this repo.
   the token out of chat; the agent is told never to ask for it.
 
 **Install with the GitHub CLI** (a recent `gh` that includes the `gh skill`
-preview). This installs for your user, so the skill is available in every
-project:
+preview). This installs the skill from `main` for your user, so it is available
+in every project:
 
 ```bash
 # GitHub Copilot  (installs to ~/.copilot/skills/)
-gh skill install rowlando/confluence-to-markdown confluence-to-markdown --agent github-copilot --scope user
+gh skill install rowlando/confluence-to-markdown confluence-to-markdown --pin main --agent github-copilot --scope user
 
 # Claude Code     (installs to ~/.claude/skills/)
-gh skill install rowlando/confluence-to-markdown confluence-to-markdown --agent claude-code --scope user
+gh skill install rowlando/confluence-to-markdown confluence-to-markdown --pin main --agent claude-code --scope user
 ```
 
-Run `gh skill update` later to pick up newer releases of the skill. The skill
-and the CLI are installed and upgraded separately.
-
-> **Until the first release that includes the skill** (releases up to `v0.3.0`
-> do not), `gh skill install` finds nothing, because it installs the latest
-> tagged release. Add `--pin main` to install from the `main` branch instead.
-> Pinned skills are skipped by `gh skill update`, so after the first release
-> that includes the skill, run `gh skill update confluence-to-markdown --unpin`
-> to resume normal updates.
+The skill is not tied to the tool's releases. To refresh it, re-run the same
+command with `--force` to reinstall from `main` (`gh skill update` skips pinned
+skills). The skill and the CLI are installed and upgraded separately.
 
 **Manual copy:** from a clone of this repo, copy the skill folder into your
 agent's user skills directory:
@@ -466,29 +460,6 @@ To add or upgrade skills, edit `apm.yml`, run `apm install`, and commit
 running `apm install <package>`: the command-line form checks the package via
 the GitHub API, which cloud sessions block for repositories not attached to
 the session.
-
-### Releasing (maintainers)
-
-Releases are cut by hand. As in the v0.3.0 release PR, bump `version` in
-`pyproject.toml` and `__version__` in `src/confluence_to_markdown/__init__.py`,
-and update every `@vX.Y.Z` pin in this README. After it merges, tag the merge
-commit `vX.Y.Z` and publish a GitHub release.
-
-The agent skill ships in that same release; it has no version of its own, and
-`gh skill install` serves the latest tagged release. For each release:
-
-1. Check that `skills/confluence-to-markdown/SKILL.md` still fits the CLI: the
-   subcommands, flags, credential sources and JSON fields it mentions should
-   match `confluence-to-markdown --help` and this README.
-2. Run `gh skill publish --dry-run` to validate the skill. Use only
-   `--dry-run`: the GitHub release above is the publishing step, and a plain
-   `gh skill publish` would create a second release.
-3. Publish the release, then smoke-check the install into a throwaway
-   directory, with no `--pin`, so it resolves the new latest release:
-   `gh skill install rowlando/confluence-to-markdown confluence-to-markdown --dir "$(mktemp -d)"`
-
-When the first release containing the skill goes out, also remove the
-"Until the first release" note from [Agent skill (optional)](#agent-skill-optional).
 
 ### Contributing
 
