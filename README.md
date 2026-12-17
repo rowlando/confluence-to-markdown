@@ -117,6 +117,9 @@ and the CLI are installed and upgraded separately.
 > **Until the first release that includes the skill** (releases up to `v0.3.0`
 > do not), `gh skill install` finds nothing, because it installs the latest
 > tagged release. Add `--pin main` to install from the `main` branch instead.
+> Pinned skills are skipped by `gh skill update`, so after the first release
+> that includes the skill, run `gh skill update confluence-to-markdown --unpin`
+> to resume normal updates.
 
 **Manual copy:** from a clone of this repo, copy the skill folder into your
 agent's user skills directory:
@@ -472,7 +475,7 @@ and update every `@vX.Y.Z` pin in this README. After it merges, tag the merge
 commit `vX.Y.Z` and publish a GitHub release.
 
 The agent skill ships in that same release; it has no version of its own, and
-`gh skill install` serves the latest tagged release. Before tagging:
+`gh skill install` serves the latest tagged release. For each release:
 
 1. Check that `skills/confluence-to-markdown/SKILL.md` still fits the CLI: the
    subcommands, flags, credential sources and JSON fields it mentions should
